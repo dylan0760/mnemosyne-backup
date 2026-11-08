@@ -1,0 +1,54 @@
+[package]
+name = "mnemosyne"
+version = "0.1.0"
+edition = "2021"
+description = "Free, open-source disk imaging, cloning and file backup for Windows"
+license = "MIT OR Apache-2.0"
+rust-version = "1.80"
+
+[lib]
+name = "mnemosyne"
+path = "src/lib.rs"
+
+[[bin]]
+name = "mnemosyne"
+path = "src/main.rs"
+# The binary carries a "requireAdministrator" manifest; its (empty) test harness would too.
+test = false
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+crc32fast = "1"
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "wgpu"] }
+flate2 = "1"
+rfd = "0.18"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+walkdir = "2"
+zip = { version = "9", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_Security",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Console",
+    "Win32_System_Power",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
+panic = "unwind"
+
+[build-dependencies]
+embed-resource = "3.0.12"

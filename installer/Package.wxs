@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- WiX Toolset v6 source for the Mnemosyne Backup installer. Built by build-msi.ps1. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="Mnemosyne Backup"
+           Manufacturer="Mnemosyne Backup contributors"
+           Version="$(var.Version)"
+           UpgradeCode="1EA7FA58-ED62-484A-B4AC-56A2149B54C4"
+           Scope="perMachine"
+           Compressed="yes"
+           Language="1033">
+
+    <SummaryInformation Description="Mnemosyne Backup - free disk imaging, cloning and file backup" />
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="AppIcon.ico" SourceFile="$(var.SourceDir)\installer\mnemosyne.ico" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+    <Property Id="ARPCOMMENTS" Value="Free and open-source disk imaging, cloning and file backup for Windows." />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Mnemosyne Backup" />
+    </StandardDirectory>
+
+    <ComponentGroup Id="ProgramFiles" Directory="INSTALLFOLDER">
+      <Component Id="MainExe" Bitness="always64">
+        <File Id="MnemosyneExe" Source="$(var.ExePath)" Name="mnemosyne.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut"
+                    Directory="ProgramMenuFolder"
+                    Name="Mnemosyne Backup"
+                    Description="Disk imaging, cloning and file backup"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AppIcon.ico"
+                    Advertise="yes" />
+          <Shortcut Id="DesktopShortcut"
+                    Directory="DesktopFolder"
+                    Name="Mnemosyne Backup"
+                    WorkingDirectory="INSTALLFOLDER"
+                    Icon="AppIcon.ico"
+                    Advertise="yes" />
+        </File>
+        <Environment Id="PathEntry" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="yes" Permanent="no" />
+      </Component>
+      <Component Id="Readme" Bitness="always64">
+        <File Id="ReadmeFile" Source="$(var.SourceDir)\README.md" Name="README.md" KeyPath="yes" />
+      </Component>
+      <Component Id="LicenseMitComp" Bitness="always64">
+        <File Id="LicenseMit" Source="$(var.SourceDir)\LICENSE-MIT" Name="LICENSE-MIT.txt" KeyPath="yes" />
+      </Component>
+      <Component Id="LicenseApacheComp" Bitness="always64">
+        <File Id="LicenseApache" Source="$(var.SourceDir)\LICENSE-APACHE" Name="LICENSE-APACHE.txt" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <!-- On uninstall (not upgrade): remove scheduled tasks and detach browsed images. -->
+    <CustomAction Id="CleanupOnUninstall"
+                  FileRef="MnemosyneExe"
+                  ExeCommand="cleanup"
+                  Execute="deferred"
+                  Impersonate="no"
+                  Return="ignore" />
+    <InstallExecuteSequence>
+      <Custom Action="CleanupOnUninstall" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+
+    <Feature Id="Main" Title="Mnemosyne Backup" Description="The application." Level="1" AllowAbsent="no">
+      <ComponentGroupRef Id="ProgramFiles" />
+    </Feature>
+
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.SourceDir)\installer\License.rtf" />
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Start Mnemosyne Backup" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+
+    <!-- ShellExecute (rather than CreateProcess) so Windows shows the administrator prompt. -->
+    <Property Id="WixShellExecTarget" Value="[#MnemosyneExe]" />
+    <CustomAction Id="LaunchApplication" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixShellExec" Impersonate="yes" />
+    <UI>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchApplication"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 and NOT Installed" />
+    </UI>
+  </Package>
+</Wix>

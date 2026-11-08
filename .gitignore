@@ -1,0 +1,4 @@
+/target
+/dist
+# Third-party installer kept next to the project for reference only; never commit it.
+/reflect_home_setup_x64*.exe
