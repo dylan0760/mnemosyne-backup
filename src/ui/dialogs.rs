@@ -4,7 +4,7 @@ use super::{diskmap, Action, App};
 use crate::filebackup::{self, Overwrite};
 use crate::model::{Compression, FileBackupMeta};
 use crate::rescue::{self, RescueTarget};
-use crate::settings::Settings;
+use crate::settings::{Settings, Theme};
 use crate::util::{self, fmt_time, human_duration, human_size};
 use eframe::egui::{self, Color32, RichText};
 use std::path::PathBuf;
@@ -369,8 +369,16 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
                 ui.label("Volume Shadow Copy");
                 ui.checkbox(&mut s.use_vss, "Use VSS when imaging disks");
                 ui.end_row();
-                ui.label("Appearance");
-                ui.checkbox(&mut s.dark_mode, "Dark mode");
+                ui.label("Theme");
+                let mut t = s.theme();
+                egui::ComboBox::from_id_salt("set_theme").selected_text(t.label()).show_ui(ui, |ui| {
+                    for o in Theme::ALL {
+                        ui.selectable_value(&mut t, o, o.label());
+                    }
+                });
+                if t != s.theme() {
+                    s.set_theme(t);
+                }
                 ui.end_row();
                 ui.label("Data folder");
                 ui.label(RichText::new(util::app_data_dir().display().to_string()).weak());
@@ -389,7 +397,7 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
         match done {
             Some(true) => {
                 let s = app.dlg.settings.take().unwrap();
-                ctx.set_theme(if s.dark_mode { egui::Theme::Dark } else { egui::Theme::Light });
+                super::apply_theme(ctx, s.theme());
                 s.save();
                 app.settings = s;
             }

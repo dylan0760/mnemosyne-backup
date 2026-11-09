@@ -11,7 +11,7 @@ use crate::definition::{self, BackupDefinition};
 use crate::disk::{self, Disk};
 use crate::jobs::{self, Job, LogRecord, Status};
 use crate::model::{BackupKind, JobKind};
-use crate::settings::Settings;
+use crate::settings::{Settings, Theme};
 use crate::util;
 use eframe::egui::{self, Color32, RichText, Ui};
 use std::collections::HashMap;
@@ -174,11 +174,19 @@ fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
+pub(crate) fn apply_theme(ctx: &egui::Context, t: Theme) {
+    ctx.set_theme(match t {
+        Theme::System => egui::ThemePreference::System,
+        Theme::Light => egui::ThemePreference::Light,
+        Theme::Dark => egui::ThemePreference::Dark,
+    });
+}
+
 impl App {
     fn new(ctx: &egui::Context) -> Self {
         install_fonts(ctx);
         let settings = Settings::load();
-        ctx.set_theme(if settings.dark_mode { egui::Theme::Dark } else { egui::Theme::Light });
+        apply_theme(ctx, settings.theme());
         ctx.all_styles_mut(|s| {
             s.spacing.item_spacing = egui::vec2(8.0, 6.0);
             s.spacing.button_padding = egui::vec2(10.0, 4.0);
@@ -213,13 +221,20 @@ impl App {
         };
         app.refresh_all();
         #[cfg(debug_assertions)]
-        app.debug_start_view();
+        {
+            app.debug_start_view();
+            apply_theme(ctx, app.settings.theme());
+        }
         app
     }
 
     /// Debug builds only: open a screen directly (used for screenshots during development).
     #[cfg(debug_assertions)]
     fn debug_start_view(&mut self) {
+        if let Ok(t) = std::env::var("MNEMOSYNE_DEBUG_THEME") {
+            // Not saved: only affects this debug session.
+            self.settings.theme = Some(if t == "dark" { Theme::Dark } else { Theme::Light });
+        }
         let Ok(v) = std::env::var("MNEMOSYNE_DEBUG_VIEW") else { return };
         let mut page = 0;
         let view = match v.split_once(':') {
@@ -523,6 +538,12 @@ impl App {
         }
     }
 
+    pub(crate) fn set_theme(&mut self, ctx: &egui::Context, t: Theme) {
+        self.settings.set_theme(t);
+        self.settings.save();
+        apply_theme(ctx, t);
+    }
+
     fn menu_bar(&mut self, ui: &mut Ui) {
         egui::MenuBar::new().ui(ui, |ui| {
             ui.menu_button("File", |ui| {
@@ -581,6 +602,17 @@ impl App {
                     }
                 }
                 ui.separator();
+                ui.menu_button("Theme", |ui| {
+                    let current = self.settings.theme();
+                    for t in Theme::ALL {
+                        if ui.radio(current == t, t.label()).clicked() {
+                            let ctx = ui.ctx().clone();
+                            self.set_theme(&ctx, t);
+                            ui.close();
+                        }
+                    }
+                });
+                ui.separator();
                 if ui.button("Refresh").clicked() {
                     self.actions.push(Action::RefreshAll);
                 }
@@ -623,6 +655,16 @@ impl App {
                 if big(ui, "⟳", "Refresh", "Refresh disks, backups, definitions and logs") {
                     self.actions.push(Action::RefreshAll);
                 }
+                let dark = ui.visuals().dark_mode;
+                let (icon, tip) = if dark { ("☀", "Switch to light mode") } else { ("🌙", "Switch to dark mode") };
+                if ui
+                    .add(egui::Button::new(RichText::new(icon).size(17.0)).min_size(egui::vec2(38.0, 34.0)))
+                    .on_hover_text(format!("{} (View > Theme for more options)", tip))
+                    .clicked()
+                {
+                    let ctx = ui.ctx().clone();
+                    self.set_theme(&ctx, if dark { Theme::Light } else { Theme::Dark });
+                }
                 let n = self.running_jobs();
                 if n > 0 && ui.button(RichText::new(format!("▶ {} running", n)).color(diskmap::accent())).clicked() {
                     self.show_monitor = true;
@@ -664,7 +706,7 @@ impl App {
             let text = RichText::new(format!("{}  {}", t.icon(), t.label())).size(15.0);
             let text = if sel { text.strong().color(Color32::WHITE) } else { text };
             let btn = egui::Button::new(text)
-                .fill(if sel { diskmap::accent() } else { Color32::TRANSPARENT })
+                .fill(if sel { diskmap::accent_fill() } else { Color32::TRANSPARENT })
                 .min_size(egui::vec2(ui.available_width(), 38.0));
             if ui.add(btn).clicked() {
                 self.tab = t;
@@ -682,6 +724,7 @@ impl App {
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        diskmap::set_dark(ui.visuals().dark_mode);
 
         let finished = self.jobs.iter().filter(|j| j.is_finished()).count();
         if finished != self.finished_seen {

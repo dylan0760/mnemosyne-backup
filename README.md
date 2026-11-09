@@ -24,6 +24,7 @@ or inspecting any of their code. Its file formats are its own.
 | **File restore** | Pick files from a file backup, restore to the original or another folder, choose the overwrite policy. |
 | **Definition Files / Scheduled Backups / Logs** | Run Now (Full / Differential / Incremental), Edit, Duplicate, Delete. Upcoming schedules with enable/disable. A persistent log of every operation. |
 | **Rescue media** | *Create Rescue Media...* builds a Windows PE ISO or USB drive with Mnemosyne (needs the free Microsoft ADK and its Windows PE add-on). In the rescue environment Mnemosyne starts a text-mode restore. |
+| **Light and dark mode** | Follows the Windows light/dark setting by default. Switch with the ☀ / 🌙 toolbar button, *View → Theme*, or *Defaults and Settings*. |
 | **Command line** | `mnemosyne run --definition <name> --kind inc`, `image`, `verify`, `export`, `list-disks`, `rescue`. Run `mnemosyne --help`. |
 
 ## Install

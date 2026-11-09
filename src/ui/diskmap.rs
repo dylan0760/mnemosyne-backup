@@ -7,8 +7,33 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Rect, Sense, Str
 pub const BOX_H: f32 = 78.0;
 pub const MIN_W: f32 = 118.0;
 
+static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Called once per frame so colour helpers match the active theme.
+pub fn set_dark(dark: bool) {
+    DARK.store(dark, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn is_dark() -> bool {
+    DARK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Accent for text, links and outlines (lighter in dark mode so it stays readable).
 pub fn accent() -> Color32 {
-    Color32::from_rgb(0, 102, 180)
+    if is_dark() {
+        Color32::from_rgb(90, 170, 240)
+    } else {
+        Color32::from_rgb(0, 102, 180)
+    }
+}
+
+/// Accent for filled areas that carry white text.
+pub fn accent_fill() -> Color32 {
+    if is_dark() {
+        Color32::from_rgb(20, 105, 185)
+    } else {
+        Color32::from_rgb(0, 102, 180)
+    }
 }
 
 pub fn fs_color(p: &PartInfo) -> Color32 {
@@ -119,7 +144,7 @@ pub fn partition_box(ui: &mut Ui, p: &PartInfo, width: f32, selected: bool, dimm
     let x = rect.min.x + 6.0;
     if p.is_system {
         let badge = Rect::from_min_size(egui::pos2(rect.max.x - 30.0, y), Vec2::new(26.0, 13.0));
-        painter.rect_filled(badge, CornerRadius::same(2), accent());
+        painter.rect_filled(badge, CornerRadius::same(2), accent_fill());
         painter.text(badge.center(), Align2::CENTER_CENTER, "SYS", FontId::proportional(9.0), Color32::WHITE);
     }
     let clip = |s: String, w: f32| -> String {

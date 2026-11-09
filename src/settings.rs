@@ -4,6 +4,26 @@ use crate::model::Compression;
 use crate::util;
 use serde::{Deserialize, Serialize};
 
+/// Colour scheme of the user interface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Theme {
+    /// Follow the Windows "app mode" setting.
+    System,
+    Light,
+    Dark,
+}
+
+impl Theme {
+    pub const ALL: [Theme; 3] = [Theme::System, Theme::Light, Theme::Dark];
+    pub fn label(self) -> &'static str {
+        match self {
+            Theme::System => "Use Windows setting",
+            Theme::Light => "Light",
+            Theme::Dark => "Dark",
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Settings {
     pub default_destination: String,
@@ -12,7 +32,11 @@ pub struct Settings {
     pub use_vss: bool,
     /// Folders searched for backups on the Existing Backups tab.
     pub locations: Vec<String>,
+    /// Kept so settings files written by 0.1.0 still load; superseded by `theme`.
+    #[serde(default)]
     pub dark_mode: bool,
+    #[serde(default)]
+    pub theme: Option<Theme>,
     pub confirm_before_overwrite: bool,
 }
 
@@ -25,6 +49,7 @@ impl Default for Settings {
             use_vss: true,
             locations: vec![],
             dark_mode: false,
+            theme: Some(Theme::System),
             confirm_before_overwrite: true,
         }
     }
@@ -48,11 +73,38 @@ impl Settings {
         }
     }
 
+    pub fn theme(&self) -> Theme {
+        self.theme.unwrap_or(if self.dark_mode { Theme::Dark } else { Theme::Light })
+    }
+
+    pub fn set_theme(&mut self, t: Theme) {
+        self.theme = Some(t);
+        self.dark_mode = t == Theme::Dark;
+    }
+
     pub fn add_location(&mut self, dir: &str) {
         let d = dir.trim().trim_end_matches('\\').to_string();
         if !d.is_empty() && !self.locations.iter().any(|l| l.eq_ignore_ascii_case(&d)) {
             self.locations.push(d);
             self.save();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn old_settings_files_keep_their_theme() {
+        let old = r#"{"default_destination":"","compression":"Medium","verify_after":true,"use_vss":true,
+                      "locations":[],"dark_mode":true,"confirm_before_overwrite":true}"#;
+        let s: Settings = serde_json::from_str(old).unwrap();
+        assert_eq!(s.theme(), Theme::Dark);
+        let mut s = Settings::default();
+        assert_eq!(s.theme(), Theme::System);
+        s.set_theme(Theme::Light);
+        let back: Settings = serde_json::from_str(&serde_json::to_string(&s).unwrap()).unwrap();
+        assert_eq!(back.theme(), Theme::Light);
     }
 }
