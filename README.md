@@ -25,6 +25,7 @@ or inspecting any of their code. Its file formats are its own.
 | **Definition Files / Scheduled Backups / Logs** | Run Now (Full / Differential / Incremental), Edit, Duplicate, Delete. Upcoming schedules with enable/disable. A persistent log of every operation. |
 | **Rescue media** | *Create Rescue Media...* builds a Windows PE ISO or USB drive with Mnemosyne (needs the free Microsoft ADK and its Windows PE add-on). In the rescue environment Mnemosyne starts a text-mode restore. |
 | **Light and dark mode** | Follows the Windows light/dark setting by default. Switch with the ☀ / 🌙 toolbar button, *View → Theme*, or *Defaults and Settings*. |
+| **Updates** | Checks GitHub for a newer release once a day (can be turned off in *Defaults and Settings*) and on demand with *Help → Check for Updates...*. A banner offers *What's new*, *Download and Install* and *Skip this version*. Downloads are verified against the release's published SHA-256 checksum before Windows Installer is started. |
 | **Command line** | `mnemosyne run --definition <name> --kind inc`, `image`, `verify`, `export`, `list-disks`, `rescue`. Run `mnemosyne --help`. |
 
 ## Install
@@ -34,6 +35,16 @@ Run `MnemosyneBackup-<version>-x64.msi`. The application needs administrator rig
 logs are stored in `%ProgramData%\Mnemosyne`.
 
 Uninstalling removes Mnemosyne's scheduled tasks. Your backup files and definitions are kept.
+
+### Network use
+
+The only network access is the update check: an HTTPS request to the GitHub API for the
+latest release of `dylan0760/mnemosyne-backup`, and, if you choose to install an update,
+the download of the installer and its checksum. No information about you, your computer or
+your backups is sent. Turn automatic checks off in *Other Tasks → Defaults and Settings*.
+
+Update checks only work while the GitHub repository is **public**; GitHub does not reveal
+releases of private repositories without a login, and the app never stores one.
 
 ## Limitations
 
@@ -50,6 +61,7 @@ Uninstalling removes Mnemosyne's scheduled tasks. Your backup files and definiti
 # Rust: https://rustup.rs  (GNU or MSVC toolchain)
 cargo build --release
 cargo test
+cargo test --test update_net -- --ignored   # optional, needs internet
 
 # MSI (WiX Toolset v6):
 .\build-msi.ps1
@@ -70,6 +82,7 @@ With the `x86_64-pc-windows-gnu` toolchain you also need MinGW-w64 (for example 
 | `src/vhd.rs`, `src/gpt.rs`, `src/browse.rs` | Dynamic VHD export and *Browse Image* |
 | `src/definition.rs`, `src/runner.rs`, `src/retention.rs`, `src/taskscheduler.rs` | Definitions, schedules, retention and execution |
 | `src/rescue.rs` | Rescue media builder and text-mode restore |
+| `src/update.rs`, `src/http.rs` | Update checker (GitHub releases, WinHTTP, checksum verification) |
 | `src/ui/` | The graphical interface (egui) |
 | `installer/` | WiX installer source |
 

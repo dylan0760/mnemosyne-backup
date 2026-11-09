@@ -86,7 +86,12 @@ pub(crate) enum Action {
     Settings,
     About,
     Tab(Tab),
+    CheckUpdates { manual: bool },
+    InstallUpdate(crate::update::Release),
+    SkipUpdate(String),
 }
+
+pub(crate) type UpdateResult = Result<crate::update::Release, String>;
 
 pub struct App {
     pub(crate) settings: Settings,
@@ -110,6 +115,13 @@ pub struct App {
     pub(crate) mounted: Vec<PathBuf>,
     pub(crate) task_names: Vec<String>,
     pub(crate) actions: Vec<Action>,
+    /// Pending update check and whether the user started it (shows a dialog).
+    pub(crate) update_rx: Option<(std::sync::mpsc::Receiver<UpdateResult>, bool)>,
+    /// A newer release found by the last check.
+    pub(crate) update_available: Option<crate::update::Release>,
+    pub(crate) update_banner_closed: bool,
+    /// Set by the download job when a verified installer is ready.
+    pub(crate) update_ready: Arc<std::sync::Mutex<Option<PathBuf>>>,
     elevated: bool,
     finished_seen: usize,
 }
@@ -216,10 +228,18 @@ impl App {
             mounted: vec![],
             task_names: vec![],
             actions: vec![],
+            update_rx: None,
+            update_available: None,
+            update_banner_closed: false,
+            update_ready: Arc::new(std::sync::Mutex::new(None)),
             elevated: util::is_elevated(),
             finished_seen: 0,
         };
         app.refresh_all();
+        let debug_view = cfg!(debug_assertions) && std::env::var_os("MNEMOSYNE_DEBUG_VIEW").is_some();
+        if app.settings.check_updates && !debug_view && util::now_unix() - app.settings.last_update_check >= 86_400 {
+            app.start_update_check(false);
+        }
         #[cfg(debug_assertions)]
         {
             app.debug_start_view();
@@ -257,6 +277,22 @@ impl App {
                 }
             }
             "rescue" => self.apply(Action::Rescue),
+            "update" | "update-dialog" => {
+                let rel = crate::update::Release {
+                    tag: "v9.9.9".into(),
+                    version: crate::update::Version::parse("9.9.9").unwrap(),
+                    title: "Mnemosyne Backup 9.9.9 (debug sample)".into(),
+                    notes: "## What's new\n\n- Sample release used for development screenshots.\n- Second line of notes.".into(),
+                    page_url: crate::update::releases_page(),
+                    published: "2026-11-09T12:00:00Z".into(),
+                    msi: Some(crate::update::Asset { name: "MnemosyneBackup-9.9.9-x64.msi".into(), url: String::new(), size: 6_000_000, sha256: None }),
+                    checksum: None,
+                };
+                self.update_available = Some(rel.clone());
+                if view == "update-dialog" {
+                    self.dlg.update = Some(dialogs::UpdateDlg::Found(rel));
+                }
+            }
             "settings" => self.apply(Action::Settings),
             "monitor" => self.job("Demo backup", "Disk Image", |p| {
                 p.set_total(100 << 30);
@@ -535,7 +571,109 @@ impl App {
             Action::Rescue => self.dlg.rescue = Some(dialogs::RescueDlg::new()),
             Action::Settings => self.dlg.settings = Some(self.settings.clone()),
             Action::About => self.dlg.about = true,
+            Action::CheckUpdates { manual } => self.start_update_check(manual),
+            Action::SkipUpdate(tag) => {
+                self.settings.skipped_version = Some(tag);
+                self.settings.save();
+            }
+            Action::InstallUpdate(rel) => {
+                if self.running_jobs() > 0 {
+                    self.actions.push(Action::Message(
+                        "Operation in progress".into(),
+                        "Wait for the running backup, restore or other operation to finish before updating.".into(),
+                    ));
+                    return;
+                }
+                let ready = self.update_ready.clone();
+                self.job(&format!("Download update {}", rel.version), "Update", move |p| {
+                    let path = crate::update::download_update(&rel, &p)?;
+                    *ready.lock().unwrap() = Some(path.clone());
+                    Ok(format!("Downloaded and verified {}", path.file_name().unwrap_or_default().to_string_lossy()))
+                });
+            }
         }
+    }
+
+    pub(crate) fn start_update_check(&mut self, manual: bool) {
+        if self.update_rx.is_some() {
+            if manual {
+                self.dlg.update = Some(dialogs::UpdateDlg::Checking);
+            }
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(crate::update::fetch_latest().map_err(|e| format!("{:#}", e)));
+        });
+        self.update_rx = Some((rx, manual));
+        if manual {
+            self.dlg.update = Some(dialogs::UpdateDlg::Checking);
+        }
+    }
+
+    fn poll_updates(&mut self, ctx: &egui::Context) {
+        if let Some((rx, manual)) = &self.update_rx {
+            let manual = *manual;
+            match rx.try_recv() {
+                Ok(r) => {
+                    self.update_rx = None;
+                    self.settings.last_update_check = util::now_unix();
+                    self.settings.save();
+                    match r {
+                        Ok(rel) => {
+                            let newer = rel.is_newer_than_current();
+                            if newer {
+                                self.update_banner_closed = false;
+                                self.update_available = Some(rel.clone());
+                            }
+                            if manual || matches!(self.dlg.update, Some(dialogs::UpdateDlg::Checking)) {
+                                self.dlg.update = Some(dialogs::UpdateDlg::Found(rel));
+                            }
+                        }
+                        Err(e) => {
+                            if manual || matches!(self.dlg.update, Some(dialogs::UpdateDlg::Checking)) {
+                                self.dlg.update = Some(dialogs::UpdateDlg::Failed(e));
+                            }
+                        }
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => ctx.request_repaint_after(std::time::Duration::from_millis(200)),
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.update_rx = None,
+            }
+        }
+        if let Some(p) = self.update_ready.lock().unwrap().take() {
+            self.dlg.install_ready = Some(p);
+        }
+    }
+
+    fn update_banner(&mut self, ui: &mut Ui) {
+        let Some(rel) = self.update_available.clone() else { return };
+        if self.update_banner_closed || self.settings.skipped_version.as_deref() == Some(rel.tag.as_str()) {
+            return;
+        }
+        egui::Panel::top("update_banner").show(ui, |ui| {
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("⬆").color(diskmap::accent()).size(16.0));
+                ui.label(RichText::new(format!("Mnemosyne Backup {} is available", rel.version)).strong());
+                ui.label(RichText::new(format!("(you have {})", util::APP_VERSION)).weak());
+                if ui.button("What's new").clicked() {
+                    self.dlg.update = Some(dialogs::UpdateDlg::Found(rel.clone()));
+                }
+                if ui.add_enabled(rel.msi.is_some(), egui::Button::new(RichText::new("Download and Install").strong())).clicked() {
+                    self.actions.push(Action::InstallUpdate(rel.clone()));
+                }
+                if ui.button("Skip this version").clicked() {
+                    self.actions.push(Action::SkipUpdate(rel.tag.clone()));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("✖").on_hover_text("Hide until next start").clicked() {
+                        self.update_banner_closed = true;
+                    }
+                });
+            });
+            ui.add_space(3.0);
+        });
     }
 
     pub(crate) fn set_theme(&mut self, ctx: &egui::Context, t: Theme) {
@@ -618,6 +756,13 @@ impl App {
                 }
             });
             ui.menu_button("Help", |ui| {
+                if ui.button("Check for Updates...").clicked() {
+                    self.actions.push(Action::CheckUpdates { manual: true });
+                }
+                if ui.button("Release Notes on GitHub").clicked() {
+                    let _ = std::process::Command::new("explorer").arg(crate::update::releases_page()).spawn();
+                }
+                ui.separator();
                 if ui.button("About Mnemosyne Backup").clicked() {
                     self.actions.push(Action::About);
                 }
@@ -725,6 +870,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         diskmap::set_dark(ui.visuals().dark_mode);
+        self.poll_updates(&ctx);
 
         let finished = self.jobs.iter().filter(|j| j.is_finished()).count();
         if finished != self.finished_seen {
@@ -743,6 +889,7 @@ impl eframe::App for App {
             self.toolbar(ui);
             ui.add_space(4.0);
         });
+        self.update_banner(ui);
         egui::Panel::bottom("status").show(ui, |ui| self.status_bar(ui));
         egui::Panel::left("nav").resizable(false).exact_size(210.0).show(ui, |ui| self.nav(ui));
         egui::CentralPanel::default_margins().show(ui, |ui| match self.tab {

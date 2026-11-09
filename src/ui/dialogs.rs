@@ -18,6 +18,153 @@ pub struct Dialogs {
     pub settings: Option<Settings>,
     pub file_restore: Option<FileRestoreDlg>,
     pub about: bool,
+    pub update: Option<UpdateDlg>,
+    /// A downloaded, verified installer waiting for the user to start it.
+    pub install_ready: Option<PathBuf>,
+}
+
+pub enum UpdateDlg {
+    Checking,
+    Found(crate::update::Release),
+    Failed(String),
+}
+
+fn update_windows(app: &mut App, ctx: &egui::Context) {
+    let mut close = false;
+    if let Some(d) = &app.dlg.update {
+        egui::Window::new("Check for Updates").collapsible(false).resizable(false).default_width(520.0).show(ctx, |ui| {
+            ui.set_width(520.0);
+            match d {
+                UpdateDlg::Checking => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.label("Checking GitHub for a newer version...");
+                    });
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                }
+                UpdateDlg::Failed(e) => {
+                    ui.label(RichText::new("Could not check for updates").strong());
+                    ui.label(e);
+                    ui.add_space(4.0);
+                    ui.hyperlink_to("Open the releases page", crate::update::releases_page());
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.button("Try again").clicked() {
+                            app.actions.push(Action::CheckUpdates { manual: true });
+                        }
+                        if ui.button("Close").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+                UpdateDlg::Found(rel) if !rel.is_newer_than_current() => {
+                    ui.label(RichText::new("✔ You're up to date").strong().color(Color32::from_rgb(40, 150, 60)));
+                    ui.label(format!("Mnemosyne Backup {} is the latest version.", util::APP_VERSION));
+                    if ui.button("Close").clicked() {
+                        close = true;
+                    }
+                }
+                UpdateDlg::Found(rel) => {
+                    ui.label(RichText::new(format!("Mnemosyne Backup {} is available", rel.version)).size(16.0).strong());
+                    ui.label(RichText::new(format!(
+                        "You have {}.{}",
+                        util::APP_VERSION,
+                        rel.published.get(..10).map(|d| format!(" Released {}.", d)).unwrap_or_default()
+                    )).weak());
+                    ui.add_space(4.0);
+                    egui::Frame::group(ui.style()).show(ui, |ui| {
+                        egui::ScrollArea::vertical().max_height(240.0).auto_shrink([false, true]).show(ui, |ui| {
+                            let notes = if rel.notes.trim().is_empty() { "No release notes." } else { rel.notes.as_str() };
+                            for line in notes.lines() {
+                                let t = line.trim_end();
+                                if let Some(h) = t.strip_prefix("## ").or_else(|| t.strip_prefix("# ")) {
+                                    ui.label(RichText::new(h).strong());
+                                } else {
+                                    ui.label(t.replace("**", ""));
+                                }
+                            }
+                        });
+                    });
+                    match &rel.msi {
+                        Some(m) => {
+                            ui.label(RichText::new(format!(
+                                "{} ({}). The download is checked against its published SHA-256 checksum before it is installed.",
+                                m.name,
+                                human_size(m.size)
+                            )).weak());
+                        }
+                        None => {
+                            ui.label(RichText::new("This release has no Windows installer attached. Download it from the releases page.").color(Color32::from_rgb(214, 132, 32)));
+                        }
+                    }
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        if ui.add_enabled(rel.msi.is_some(), egui::Button::new(RichText::new("Download and Install").strong())).clicked() {
+                            app.actions.push(Action::InstallUpdate(rel.clone()));
+                            close = true;
+                        }
+                        if ui.button("View on GitHub").clicked() {
+                            let url = if rel.page_url.starts_with("https://github.com/") { rel.page_url.clone() } else { crate::update::releases_page() };
+                            let _ = std::process::Command::new("explorer").arg(url).spawn();
+                        }
+                        if ui.button("Skip this version").clicked() {
+                            app.actions.push(Action::SkipUpdate(rel.tag.clone()));
+                            close = true;
+                        }
+                        if ui.button("Later").clicked() {
+                            close = true;
+                        }
+                    });
+                }
+            }
+        });
+    }
+    if close {
+        app.dlg.update = None;
+    }
+
+    if let Some(path) = app.dlg.install_ready.clone() {
+        let mut done = None;
+        let busy = app.running_jobs() > 0;
+        egui::Modal::new(egui::Id::unique("install_ready")).show(ctx, |ui| {
+            ui.set_width(440.0);
+            ui.label(RichText::new("Update ready to install").size(16.0).strong());
+            ui.separator();
+            ui.label("The update has been downloaded and its checksum verified.");
+            ui.label("Mnemosyne Backup will close and Windows Installer will start. Scheduled backups are kept.");
+            if busy {
+                ui.label(RichText::new("Wait for the running operation to finish first.").color(Color32::from_rgb(214, 132, 32)));
+            }
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if ui.add_enabled(!busy, egui::Button::new(RichText::new("Install now").strong())).clicked() {
+                    done = Some(true);
+                }
+                if ui.button("Later").clicked() {
+                    done = Some(false);
+                }
+            });
+        });
+        match done {
+            Some(true) => {
+                app.dlg.install_ready = None;
+                match crate::update::launch_installer(&path) {
+                    Ok(()) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                    Err(e) => app.actions.push(Action::Message("Could not start the installer".into(), format!("{:#}", e))),
+                }
+            }
+            Some(false) => {
+                app.dlg.install_ready = None;
+                app.actions.push(Action::Message(
+                    "Update saved".into(),
+                    format!("The verified installer is saved at:\n{}\n\nRun it whenever you are ready.", path.display()),
+                ));
+            }
+            None => {}
+        }
+    }
 }
 
 pub struct LocationsDlg {
@@ -171,6 +318,7 @@ fn monitor(app: &mut App, ctx: &egui::Context) {
 
 pub fn show_all(app: &mut App, ctx: &egui::Context) {
     monitor(app, ctx);
+    update_windows(app, ctx);
 
     if let Some((t, m)) = app.dlg.messages.first().cloned() {
         let mut ok = false;
@@ -380,6 +528,10 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
                     s.set_theme(t);
                 }
                 ui.end_row();
+                ui.label("Updates");
+                ui.checkbox(&mut s.check_updates, "Check GitHub for new versions once a day")
+                    .on_hover_text("Only asks GitHub for the latest release number. No information about you or your backups is sent.");
+                ui.end_row();
                 ui.label("Data folder");
                 ui.label(RichText::new(util::app_data_dir().display().to_string()).weak());
                 ui.end_row();
@@ -496,6 +648,10 @@ pub fn show_all(app: &mut App, ctx: &egui::Context) {
             ui.label("Disk imaging, cloning and file backup for Windows.");
             ui.label("Free and open source under the MIT or Apache-2.0 license.");
             ui.label("No license keys, no registration and no activation.");
+            ui.add_space(6.0);
+            if ui.button("Check for Updates...").clicked() {
+                app.actions.push(Action::CheckUpdates { manual: true });
+            }
         });
     }
 }

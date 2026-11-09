@@ -20,6 +20,7 @@ Usage:
   mnemosyne export <image> --to <file> [--vhd]
                                               Write an image to a raw disk file or VHD
   mnemosyne list-disks                        Show disks and partitions
+  mnemosyne check-update                      Check GitHub for a newer version
   mnemosyne rescue                            Text-mode restore (rescue media)
   mnemosyne --help | --version
 ";
@@ -163,6 +164,21 @@ fn cli(args: Vec<String>) -> i32 {
                 imaging::restore_to_file(&PathBuf::from(img), &PathBuf::from(to), vhd, None, &p)
             })
         }
+        "check-update" => match mnemosyne::update::fetch_latest() {
+            Ok(r) if r.is_newer_than_current() => {
+                println!("A newer version is available: {} (you have {})", r.version, util::APP_VERSION);
+                println!("{}", r.page_url);
+                0
+            }
+            Ok(r) => {
+                println!("You have the latest version ({}; latest release is {}).", util::APP_VERSION, r.version);
+                0
+            }
+            Err(e) => {
+                eprintln!("Could not check for updates: {:#}", e);
+                1
+            }
+        },
         "cleanup" => {
             // Used by the uninstaller: remove scheduled tasks and detach browsed images.
             for t in mnemosyne::taskscheduler::list_tasks() {
