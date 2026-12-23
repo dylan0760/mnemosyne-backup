@@ -36,10 +36,7 @@ fn update_windows(app: &mut App, ctx: &egui::Context) {
             ui.set_width(520.0);
             match d {
                 UpdateDlg::Checking => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label("Checking GitHub for a newer version...");
-                    });
+                    ui.label("Checking GitHub for a newer version...");
                     if ui.button("Close").clicked() {
                         close = true;
                     }
@@ -259,7 +256,9 @@ fn monitor(app: &mut App, ctx: &egui::Context) {
                     });
                     if !j.is_finished() {
                         ui.label(p.phase());
-                        ui.add(egui::ProgressBar::new(p.fraction()).show_percentage().animate(true));
+                        // The job poll already refreshes progress. Animating here repaints the
+                        // entire window at the display refresh rate for the duration of a backup.
+                        ui.add(egui::ProgressBar::new(p.fraction()).show_percentage());
                         let el = p.started.elapsed().as_secs();
                         let speed = p.speed();
                         let eta = if speed > 0.0 && p.total() > p.done() { Some(((p.total() - p.done()) as f64 / speed) as u64) } else { None };

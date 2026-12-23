@@ -1,6 +1,6 @@
 [package]
 name = "mnemosyne"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
 description = "Free, open-source disk imaging, cloning and file backup for Windows"
 license = "MIT OR Apache-2.0"
@@ -30,6 +30,7 @@ walkdir = "2"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Networking_WinHttp",

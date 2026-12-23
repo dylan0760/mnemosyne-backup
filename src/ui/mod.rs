@@ -4,6 +4,7 @@ mod dialogs;
 mod diskmap;
 mod restore;
 mod tabs;
+mod window;
 mod wizard;
 
 use crate::catalog::{self, BackupFile};
@@ -157,8 +158,7 @@ pub fn run() -> Result<(), String> {
             .with_icon(Arc::new(app_icon())),
         ..Default::default()
     };
-    eframe::run_native(util::APP_NAME, options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx)))))
-        .map_err(|e| e.to_string())
+    window::run(options)
 }
 
 /// Use the Windows UI font with Segoe symbol/emoji fonts as fallbacks for icons; keep the
